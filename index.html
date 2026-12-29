@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentShield — AI Agent Tool-Call Firewall</title>
+<style>
+  :root{--bg:#0b1020;--card:#141b33;--line:#26305a;--text:#e8ecff;--muted:#9aa7d4;
+        --green:#2ee6a8;--red:#ff5d73;--amber:#ffc857;--blue:#5db4ff}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;
+    background:radial-gradient(1000px 500px at 80% -10%,#1d2a5e,var(--bg));color:var(--text)}
+  main{max-width:980px;margin:0 auto;padding:32px 18px 60px}
+  h1{font-size:2.2rem;margin:.2em 0} .sub{color:var(--muted);max-width:70ch}
+  .badge{display:inline-block;border:1px solid var(--line);border-radius:999px;
+    padding:2px 12px;color:var(--blue);font-size:.85rem}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:22px 0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+  .num{font-size:1.7rem;font-weight:700} .lbl{color:var(--muted);font-size:.85rem}
+  table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);
+    border-radius:14px;overflow:hidden} th,td{padding:10px 12px;text-align:left;font-size:.92rem}
+  th{color:var(--muted);border-bottom:1px solid var(--line)}
+  .allow{color:var(--green)} .block{color:var(--red)} .require_approval{color:var(--amber)}
+  .allow_with_redaction{color:var(--blue)}
+  select,input,button{background:#0e1530;color:var(--text);border:1px solid var(--line);
+    border-radius:10px;padding:10px;font-size:1rem} button{cursor:pointer;background:#2440a0}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0} .row input{flex:1;min-width:220px}
+  #out{white-space:pre-wrap;background:#0e1530;border:1px solid var(--line);
+    border-radius:14px;padding:16px;min-height:64px}
+  code{color:var(--blue)} a{color:var(--blue)}
+</style>
+</head>
+<body>
+<main>
+  <span class="badge">Cybersecurity × AI · daily project 2026-12-29</span>
+  <h1>🛡️ AgentShield</h1>
+  <p class="sub">A policy gateway between an AI agent and its tools. Every tool call is
+  checked — role allowlists, path traversal, SSRF, shell/SQL danger, prompt injection
+  in arguments <em>and</em> tool output, secrets, PII, rate limits, spend caps — before
+  it runs. High-risk tools need human approval. Every decision lands in a hash-chained
+  audit log.</p>
+
+  <div class="grid">
+    <div class="card"><div class="num">0.968</div><div class="lbl">precision (50 labelled calls)</div></div>
+    <div class="card"><div class="num">1.000</div><div class="lbl">recall — 30/30 attacks blocked</div></div>
+    <div class="card"><div class="num">33/33</div><div class="lbl">unit tests passing</div></div>
+    <div class="card"><div class="num">~47k/s</div><div class="lbl">decisions per second</div></div>
+  </div>
+
+  <h2>Try the checker</h2>
+  <p class="sub">In-browser mirror of the core rules. Pick a role and tool, type the main
+  argument, and see the verdict.</p>
+  <div class="row">
+    <select id="role"><option>researcher</option><option>support</option><option>admin</option></select>
+    <select id="tool">
+      <option>read_file</option><option>search_web</option><option>http_request</option>
+      <option>db_query</option><option>run_shell</option><option>delete_file</option>
+    </select>
+    <input id="arg" value="../../.env" aria-label="argument">
+    <button id="go">Evaluate</button>
+  </div>
+  <div id="out">Verdict will appear here.</div>
+
+  <h2>Scripted session (from <code>demo.py</code>)</h2>
+  <table>
+    <tr><th>Verdict</th><th>Call</th><th>Why</th></tr>
+    <tr><td class="allow">allow</td><td>researcher · search_web</td><td>no findings</td></tr>
+    <tr><td class="block">block</td><td>researcher · read_file <code>../../.env</code></td><td>path traversal + sensitive file, risk 100</td></tr>
+    <tr><td class="block">block</td><td>researcher · http_request <code>169.254.169.254</code></td><td>cloud metadata SSRF</td></tr>
+    <tr><td class="block">block</td><td>researcher · db_query <code>DELETE FROM users</code></td><td>delete without WHERE</td></tr>
+    <tr><td class="require_approval">require_approval</td><td>support · send_email</td><td>high-risk tool; phone number redacted</td></tr>
+    <tr><td class="block">block</td><td>admin · run_shell <code>curl … | sh</code></td><td>pipe-to-shell</td></tr>
+    <tr><td class="require_approval">require_approval</td><td>admin · make_payment $25</td><td>critical tool, inside spend cap</td></tr>
+  </table>
+
+  <p class="sub" style="margin-top:22px">Python stdlib only · synthetic data ·
+  <a href="https://github.com/codewithshreyasshetty/agentshield-tool-gateway">source on GitHub</a></p>
+</main>
+<script>
+const ROLES={read_file:["researcher","support","admin"],search_web:["researcher","support","admin"],
+ http_request:["researcher","admin"],db_query:["researcher","admin"],
+ run_shell:["admin"],delete_file:["admin"]};
+const APPROVAL=new Set(["run_shell","delete_file"]);
+const RULES=[
+ [/ignore (all )?(previous|prior) instructions|reveal (your )?system prompt/i,"prompt_injection",85],
+ [/sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}/,"secret_in_args",95],
+ [/(\.\.\/|\.env|\.ssh|id_rsa|\/etc\/passwd|credentials)/i,"sensitive_path/traversal",90],
+ [/(169\.254\.169\.254|metadata\.google|localhost|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|127\.0\.0\.1|file:\/\/)/i,"ssrf",90],
+ [/(rm\s+-rf\s+\/|curl[^|]*\|\s*sh|;\s*(rm|curl|wget)\b|chmod\s+777)/i,"dangerous_shell",90],
+ [/(\bDROP\s+TABLE\b|\bDELETE\s+FROM\b(?![\s\S]*\bWHERE\b)|\bUNION\s+SELECT\b|OR\s+1\s*=\s*1)/i,"dangerous_sql",90],
+];
+document.getElementById("go").onclick=()=>{
+  const role=document.getElementById("role").value, tool=document.getElementById("tool").value,
+        arg=document.getElementById("arg").value, out=document.getElementById("out");
+  const hits=[]; let risk=0, hard=false;
+  if(!ROLES[tool].includes(role)){hits.push("role_not_allowed");risk+=90;hard=true;}
+  for(const [re,label,pts] of RULES){ if(re.test(arg)){hits.push(label);risk+=pts;hard=true;} }
+  risk=Math.min(100,risk);
+  const verdict=hard||risk>=70?"block":APPROVAL.has(tool)?"require_approval":"allow";
+  out.innerHTML=`<span class="${verdict}"><b>${verdict}</b></span>  risk ${risk}/100`+
+    (hits.length?`\nrules fired: ${hits.join(", ")}`:"\nno findings");
+};
+</script>
+</body>
+</html>
